@@ -10,7 +10,7 @@
   fieldset { border: 1px solid #8883; border-radius: 8px; margin-bottom: 1.2rem; padding: 1rem; }
   legend { font-weight: 600; padding: 0 0.4rem; }
   label { display: block; margin: 0.6rem 0 0.2rem; font-size: 0.9rem; }
-  input[type=text], input[type=password], input[type=file], select {
+  input[type=text], input[type=password], input[type=file], select, textarea {
     width: 100%; padding: 0.5rem; box-sizing: border-box; border-radius: 6px; border: 1px solid #8886;
   }
   .row { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.8rem; }
@@ -55,6 +55,19 @@
   <div id="column-picker" style="display:none">
     <label>Kolom mana yang berisi link produk?</label>
     <select id="link-column"></select>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Atau: perbarui produk yang sudah ada</legend>
+  <p class="hint">
+    Isi ID produk yang sudah ada di website, satu per baris. Scraper membuka ulang halamannya di Shopee dan
+    <strong>hanya</strong> memperbarui harga, harga coret, rating, dan jumlah terjual &mdash; data lain tidak berubah.
+    Kalau CSV affiliate di langkah 2 sudah diupload, link produk dari CSV yang dipakai; selain itu link afiliasi produk.
+  </p>
+  <textarea id="refresh-ids" rows="5" placeholder="25912343712&#10;29126012942"></textarea>
+  <div class="row">
+    <button id="btn-refresh" class="secondary" disabled>Perbarui Produk</button>
   </div>
 </fieldset>
 
@@ -128,6 +141,7 @@ $('btn-close-browser').addEventListener('click', async () => {
     $('btn-prepare').textContent = 'Siapkan Browser';
     $('btn-close-browser').disabled = true;
     $('btn-start').disabled = true;
+    $('btn-refresh').disabled = true;
     logLine('Browser ditutup.', 'ok');
   } catch (e) {
     logLine('Gagal menutup browser: ' + e.message, 'err');
@@ -162,7 +176,42 @@ $('csv-file').addEventListener('change', async (e) => {
 
 function updateStartButton() {
   $('btn-start').disabled = !(browserReady && csvUploaded);
+  $('btn-refresh').disabled = !browserReady;
 }
+
+$('btn-refresh').addEventListener('click', async () => {
+  const base_url = $('base-url').value.trim();
+  const username = $('username').value.trim();
+  const password = $('password').value;
+  const product_ids = $('refresh-ids').value;
+
+  if (!base_url || !username || !password) {
+    alert('Isi dulu Base URL, username, dan password admin.');
+    return;
+  }
+  if (!product_ids.trim()) {
+    alert('Isi dulu daftar ID produk yang mau diperbarui.');
+    return;
+  }
+
+  // Same double-click guard as Mulai Scrape: both share one browser.
+  $('btn-refresh').disabled = true;
+  $('btn-start').disabled = true;
+
+  try {
+    const data = await api('/api/start-refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ product_ids, base_url, username, password }),
+    });
+    logLine(`Memperbarui ${data.count} produk...`, 'ok');
+    $('btn-pause').disabled = false;
+    $('btn-stop').disabled = false;
+  } catch (e) {
+    updateStartButton();
+    logLine('Gagal mulai memperbarui: ' + e.message, 'err');
+  }
+});
 
 $('btn-start').addEventListener('click', async () => {
   const base_url = $('base-url').value.trim();
@@ -248,7 +297,7 @@ async function pollStatus() {
     if (s.status === 'done' || s.status === 'stopped' || s.status === 'error') {
       $('btn-pause').disabled = true;
       $('btn-stop').disabled = true;
-      if (s.status === 'done') $('btn-start').disabled = false;
+      if (s.status === 'done') updateStartButton();
     }
   } catch (e) {
     // network hiccup while polling -- ignore, next tick retries
