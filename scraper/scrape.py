@@ -40,7 +40,15 @@ from blocking import (
     classify_block,
     cooldown_seconds,
 )
-from parsers import parse_count, parse_price, parse_rating
+from parsers import (
+    MIN_VALID_PRICE,
+    parse_count,
+    parse_first_rupiah,
+    parse_price,
+    parse_rating,
+    valid_price,
+    valid_rating,
+)
 
 OUTPUT_HEADERS = [
     "product_id", "product_name", "price", "sales", "category", "subcategory",
@@ -205,42 +213,72 @@ def scrape_breadcrumb(driver) -> tuple[str, str, str, str | None]:
 
 
 def scrape_price(driver, body_text: str) -> int | None:
+    """The price element, else the amount right after the stats row
+    (sel.PRICE_TEXT_PATTERN). The fallback used to be the first "Rp..."
+    anywhere on the page: on a half-loaded page that is a voucher ("Rp3RB"
+    read as Rp3) or a shipping guarantee, and because it nearly always found
+    something, `price is None` almost never flagged a shell page (see
+    classify_block in scrape_product). Anything under MIN_VALID_PRICE is
+    treated as not found."""
     try:
         el = driver.find_element(By.CSS_SELECTOR, sel.PRICE_CSS)
-        price = parse_price(el.text)
+        price = valid_price(parse_first_rupiah(el.text))
         if price:
             return price
     except NoSuchElementException:
         pass
-    # Fallback: first "Rp..." occurrence anywhere on the page.
-    match = re.search(r"Rp[\d.,]+", body_text)
-    return parse_price(match.group(0)) if match else None
+    match = re.search(sel.PRICE_TEXT_PATTERN, body_text)
+    return valid_price(parse_price(match.group(1))) if match else None
 
 
-def scrape_original_price(body_text: str) -> int | None:
+def scrape_original_price(body_text: str, price: int | None) -> int | None:
     """Only present on discounted products, e.g. 'Rp379.000 Rp1.000.000 -62%'
     -- the current price, then the struck-through original price, then the
-    discount badge. Requiring the trailing '-NN%' avoids false-matching two
-    unrelated 'Rp...' amounts elsewhere on the page."""
-    match = re.search(r"Rp[\d.,]+\s*Rp([\d.,]+)\s*-\s*\d+\s*%", body_text)
-    return parse_price(match.group(1)) if match else None
+    discount badge.
+
+    The match must start with THIS product's price and the struck-through
+    amount must be higher. Taking the first such pattern on the page picked up
+    other blocks (recommendations, bundles): nine Goldy Outfit suits were
+    stored at Rp439.000 with an "original" price of Rp21.250."""
+    if not price:
+        return None
+    for match in re.finditer(r"Rp([\d.,]+)\s*Rp([\d.,]+)\s*-\s*\d+\s*%", body_text):
+        current, original = parse_price(match.group(1)), parse_price(match.group(2))
+        if current == price and original and original > price:
+            return original
+    return None
 
 
 def scrape_rating(driver, body_text: str) -> float | None:
+    """The rating summary element, else one of the anchored text patterns
+    (sel.RATING_TEXT_PATTERNS) -- and nothing else. The old fallback took the
+    first d.d number on the page, which on a half-loaded page is the title: 52
+    products ended up rated with their Bluetooth version, screen size or
+    capacity. A product with no reviews yet now simply has no rating."""
     try:
         el = driver.find_element(By.CSS_SELECTOR, sel.RATING_CSS)
-        rating = parse_rating(el.text)
+        rating = valid_rating(parse_rating(el.text))
         if rating is not None:
             return rating
     except NoSuchElementException:
         pass
-    match = re.search(r"\b([0-5][.,]\d)\b", body_text)
-    return parse_rating(match.group(1)) if match else None
+    for pattern in sel.RATING_TEXT_PATTERNS:
+        match = re.search(pattern, body_text, re.IGNORECASE)
+        rating = valid_rating(parse_rating(match.group(1))) if match else None
+        if rating is not None:
+            return rating
+    return None
 
 
 def scrape_sold_count(body_text: str) -> int | None:
     match = re.search(sel.SOLD_TEXT_PATTERN, body_text, re.IGNORECASE)
     return parse_count(match.group(1)) if match else None
+
+
+class MissingPriceError(Exception):
+    """Raised by scrape_product() for a product page whose price can't be
+    read. Handled as an ordinary failure (logged, retried next run) rather
+    than saving the product with a placeholder price."""
 
 
 class OutOfStockError(Exception):
@@ -373,7 +411,7 @@ def scrape_product(driver, product_url: str, product_id: str = "") -> dict:
 
     category, subcategory, item, scraped_title = scrape_breadcrumb(driver)
     price = scrape_price(driver, body_text)
-    original_price = scrape_original_price(body_text)
+    original_price = scrape_original_price(body_text, price)
     rating = scrape_rating(driver, body_text)
     sold = scrape_sold_count(body_text)
     ship_from = scrape_ship_from(body_text)
@@ -393,6 +431,13 @@ def scrape_product(driver, product_url: str, product_id: str = "") -> dict:
     # really can be a stale selector -- which is what these dumps are for.
     # They used to fire for blocked pages too, which is how five weeks of
     # throttling got misdiagnosed as a Shopee redesign.
+    # A real product page with no readable price is not saved: a Rp0 product
+    # on the storefront is worse than a missing one. It counts as a failure,
+    # so it is retried on the next run and a stale price selector shows up as
+    # a run of failures instead of a run of Rp0 products.
+    if price is None:
+        dump_debug_page(driver, product_id, "selector_price")
+        raise MissingPriceError(f"harga tidak terbaca (elemen harga tidak ada / di bawah Rp{MIN_VALID_PRICE:,})")
     if breadcrumb_empty:
         dump_debug_page(driver, product_id, "selector_breadcrumb")
     if not gallery:
@@ -687,6 +732,13 @@ def _run_one_pass(
                     progress_cb(i, total, msg, OUTCOME_BLOCKED)
                 control.interruptible_sleep(wait)
                 skip_normal_delay = True
+        except MissingPriceError as e:
+            stats.failed += 1
+            consecutive_failures += 1
+            log.error("  GAGAL ID %s: %s", product_id, e)
+            run_log.append_ledger(run_id, product_id, OUTCOME_FAILED, time.monotonic() - started, str(e))
+            if progress_cb:
+                progress_cb(i, total, f"GAGAL ID {product_id}: {e}", OUTCOME_FAILED)
         except (TimeoutException, WebDriverException) as e:
             stats.failed += 1
             consecutive_failures += 1

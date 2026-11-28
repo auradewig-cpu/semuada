@@ -55,3 +55,32 @@ def parse_rating(text: str) -> float | None:
     if not match:
         return None
     return float(match.group(0).replace(",", "."))
+
+
+# Sanity bounds applied to every scraped price and rating before it is stored.
+#
+# Both exist because of what got into the catalogue without them (audited
+# 2026-11-29): 52 ratings that were really numbers out of the product title --
+# "Bluetooth 5.3" stored as a 5.3 rating, "Rice Cooker 0.5 Liter" (4,000 sold)
+# as 0.5 -- and 7 products priced Rp0 or Rp3. A value outside these bounds is
+# never a real Shopee value, so it is treated as "not found" instead.
+MIN_VALID_PRICE = 1_000
+
+
+def valid_rating(value: float | None) -> float | None:
+    """A Shopee rating is 1.0-5.0; anything else is not a rating."""
+    return value if value is not None and 1.0 <= value <= 5.0 else None
+
+
+def valid_price(value: int | None) -> int | None:
+    return value if value is not None and value >= MIN_VALID_PRICE else None
+
+
+def parse_first_rupiah(text: str) -> int | None:
+    """First 'Rp...' amount in text. A variation range 'Rp100.000 - Rp200.000'
+    gives its lower bound -- parse_price() alone strips every non-digit and
+    would glue both ends into one 12-digit number."""
+    if not text:
+        return None
+    match = re.search(r"Rp\s*([\d.]+)", text)
+    return parse_price(match.group(1)) if match else parse_price(text)

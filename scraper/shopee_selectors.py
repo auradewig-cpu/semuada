@@ -33,6 +33,22 @@ HERO_VIDEO_CSS = "video"
 
 # Rating value, e.g. "4.9" near the ratings summary block
 RATING_CSS = "div.product-rating-overview__rating-score"
+# Text fallbacks for the rating, tried in order, each ANCHORED to wording
+# that only sits next to the real rating. The old fallback took the first d.d
+# number anywhere on the page, which on a half-loaded page is the product
+# title -- 52 products stored their "Bluetooth 5.3" / "0.5 Liter" as a rating.
+# Measured on the saved pages in debug/: the stats row under the title reads
+# "<title> 4.6 551 Penilaian 1RB+ Terjual Laporkan Rp46.000"; the reviews
+# section further down reads "4.7 dari 5".
+RATING_TEXT_PATTERNS = (
+    r"\b([1-5][.,]\d)\s+[\d.,]+\s*(?:RB|JT)?\+?\s*Penilaian",
+    r"\b([1-5][.,]\d)\s*dari\s*5\b",
+)
+# Price fallback when PRICE_CSS (an obfuscated class Shopee renames) is gone:
+# the amount right after the stats row ("... Terjual Laporkan Rp46.000"), and
+# only a full amount -- never an abbreviated voucher like "Rp25RB" (how a
+# product got stored at Rp3) and never just "the first Rp on the page".
+PRICE_TEXT_PATTERN = r"(?:Laporkan|Terjual)\s*Rp\s*([\d.]+)(?![\d.])(?!\s*(?:RB|JT|rb|jt))"
 
 # "565 penilaian" / "1RB+ Terjual" / "Dikirim Dari" live in a loosely
 # structured row of stats near the price -- these are matched by TEXT

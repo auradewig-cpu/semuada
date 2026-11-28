@@ -17,7 +17,9 @@ def build_api_payload(csv_row: dict, scraped: dict) -> dict:
     return {
         "product_id": csv_row.get("ID Produk", "").strip(),
         "product_name": product_name,
-        "price": scraped.get("price") or 0,
+        # Always a real price by now: scrape_product() raises MissingPriceError
+        # rather than return a product without one, so there is no 0 fallback.
+        "price": scraped["price"],
         "original_price": scraped.get("original_price"),
         "sales": scraped.get("sales") or 0,
         "category": scraped.get("category") or "Lainnya",
