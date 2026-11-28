@@ -55,3 +55,21 @@ def create_product(session: requests.Session, base_url: str, payload: dict) -> d
     if res.status_code >= 400:
         raise RuntimeError(f"Gagal simpan produk (HTTP {res.status_code}): {res.text[:300]}")
     return res.json()
+
+
+def get_existing_products(session: requests.Session, base_url: str) -> dict[str, dict]:
+    """product_id -> product, for the refresh mode (it needs each product's
+    affiliate link when no direct product link is available)."""
+    res = session.get(f"{base_url}/api/products/all", timeout=30)
+    res.raise_for_status()
+    return {p["product_id"].strip(): p for p in res.json() if p.get("product_id")}
+
+
+def refresh_product(session: requests.Session, base_url: str, payload: dict) -> dict:
+    """Writes back ONLY price / original_price / rating / sales of an existing
+    product (POST /api/products/refresh-scraped); every other field is left
+    as it is."""
+    res = session.post(f"{base_url}/api/products/refresh-scraped", json=payload, timeout=30)
+    if res.status_code >= 400:
+        raise RuntimeError(f"Gagal memperbarui produk {payload.get('product_id')} (HTTP {res.status_code}): {res.text[:300]}")
+    return res.json()

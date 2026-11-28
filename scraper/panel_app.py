@@ -12,6 +12,7 @@ import csv
 import io
 import logging
 import os
+import re
 import signal
 import sys
 import threading
@@ -21,7 +22,7 @@ from flask import Flask, jsonify, request, send_from_directory
 
 import run_log
 import site_client
-from build_payload import build_api_payload
+from build_payload import build_api_payload, build_refresh_payload
 from scrape import (
     OUTCOME_BLOCKED,
     OUTCOME_FAILED,
@@ -170,8 +171,57 @@ def upload_csv():
     })
 
 
+def _run_loop(todo: list[dict], link_column: str, on_result) -> None:
+    """The scrape loop plus everything the panel wraps around it -- counters,
+    the captcha hand-off, the closing summary. Shared by the normal scrape
+    (create new products) and the refresh mode (update existing ones), so
+    both behave identically on blocks, verification, pause and stop."""
+    _set_status("running", total=len(todo), current=0, success=0, failed=0, blocked=0, out_of_stock=0)
+
+    # Counter per outcome rather than a single ok/not-ok flag: an
+    # out-of-stock skip used to be reported as a success, and a blocked
+    # page as a failure, so neither number meant what it said.
+    counters = {
+        OUTCOME_OK: "success",
+        OUTCOME_FAILED: "failed",
+        OUTCOME_BLOCKED: "blocked",
+        OUTCOME_OUT_OF_STOCK: "out_of_stock",
+    }
+
+    def progress_cb(index: int, total: int, message: str, outcome: str) -> None:
+        with _lock:
+            if index:
+                _state["current"] = index
+            _state["total"] = total
+            # A blocked outcome arrives as "diblokir_<jenis>" from the loop.
+            key = counters.get(outcome.split("_")[0] if outcome.startswith(OUTCOME_BLOCKED) else outcome)
+            if key:
+                _state[key] += 1
+        _push_log(f"[{index}/{total}] {message}" if index else message)
+
+    def on_verification(message: str) -> None:
+        """Shopee's captcha gate: park the run and hand it to the human at
+        the browser. The loop waits on the same pause flag the Pause button
+        uses, so clicking Lanjutkan resumes exactly where it stopped."""
+        _control.pause()
+        _set_status("waiting_verification")
+        _push_log("!! " + message)
+
+    stats = run_scrape_loop(
+        _driver, todo, link_column, on_result, control=_control,
+        progress_cb=progress_cb, on_verification=on_verification,
+    )
+
+    final_status = "stopped" if _control.stopped else "done"
+    _push_log(
+        f"Selesai. Berhasil: {stats.success} ({stats.recovered_on_retry} lewat lintasan ulang), "
+        f"Gagal: {stats.failed}, Stok habis: {stats.out_of_stock}, Diblokir: {stats.blocked}. "
+        f"Rincian per produk: {run_log.LEDGER_PATH.name}"
+    )
+    _set_status(final_status)
+
+
 def _run_worker(link_column: str, base_url: str, username: str, password: str) -> None:
-    global _control
     session = requests.Session()
 
     try:
@@ -189,53 +239,11 @@ def _run_worker(link_column: str, base_url: str, username: str, password: str) -
             _set_status("done", total=0, current=0)
             return
 
-        _set_status("running", total=len(todo), current=0, success=0, failed=0, blocked=0, out_of_stock=0)
-
         def on_result(csv_row: dict, scraped: dict) -> None:
             payload = build_api_payload(csv_row, scraped)
             site_client.create_product(session, base_url, payload)
 
-        # Counter per outcome rather than a single ok/not-ok flag: an
-        # out-of-stock skip used to be reported as a success, and a blocked
-        # page as a failure, so neither number meant what it said.
-        counters = {
-            OUTCOME_OK: "success",
-            OUTCOME_FAILED: "failed",
-            OUTCOME_BLOCKED: "blocked",
-            OUTCOME_OUT_OF_STOCK: "out_of_stock",
-        }
-
-        def progress_cb(index: int, total: int, message: str, outcome: str) -> None:
-            with _lock:
-                if index:
-                    _state["current"] = index
-                _state["total"] = total
-                # A blocked outcome arrives as "diblokir_<jenis>" from the loop.
-                key = counters.get(outcome.split("_")[0] if outcome.startswith(OUTCOME_BLOCKED) else outcome)
-                if key:
-                    _state[key] += 1
-            _push_log(f"[{index}/{total}] {message}" if index else message)
-
-        def on_verification(message: str) -> None:
-            """Shopee's captcha gate: park the run and hand it to the human at
-            the browser. The loop waits on the same pause flag the Pause button
-            uses, so clicking Lanjutkan resumes exactly where it stopped."""
-            _control.pause()
-            _set_status("waiting_verification")
-            _push_log("!! " + message)
-
-        stats = run_scrape_loop(
-            _driver, todo, link_column, on_result, control=_control,
-            progress_cb=progress_cb, on_verification=on_verification,
-        )
-
-        final_status = "stopped" if _control.stopped else "done"
-        _push_log(
-            f"Selesai. Berhasil: {stats.success} ({stats.recovered_on_retry} lewat lintasan ulang), "
-            f"Gagal: {stats.failed}, Stok habis: {stats.out_of_stock}, Diblokir: {stats.blocked}. "
-            f"Rincian per produk: {run_log.LEDGER_PATH.name}"
-        )
-        _set_status(final_status)
+        _run_loop(todo, link_column, on_result)
     except site_client.SiteAuthError as e:
         _push_log(f"Login gagal: {e}")
         _set_status("error", error=str(e))
@@ -243,6 +251,106 @@ def _run_worker(link_column: str, base_url: str, username: str, password: str) -
         log.exception("Scrape worker gagal")
         _push_log(f"Error tak terduga: {e}")
         _set_status("error", error=str(e))
+
+
+# Rows built for the refresh mode carry their link under this key.
+REFRESH_LINK_COLUMN = "Link Produk"
+
+
+def _run_refresh_worker(product_ids: list[str], base_url: str, username: str, password: str) -> None:
+    """Re-scrapes products that ALREADY exist and writes back only price,
+    original price, rating and sold count (see site_client.refresh_product).
+    The normal scrape skips existing products entirely, which left no way to
+    correct a wrong value short of deleting the product."""
+    session = requests.Session()
+
+    try:
+        _push_log(f"Login ke {base_url} sebagai {username}...")
+        site_client.login(session, base_url, username, password)
+        _push_log("Login berhasil.")
+
+        existing = site_client.get_existing_products(session, base_url)
+        # A direct product link from an uploaded affiliate CSV is preferred:
+        # opening the stored affiliate link works too, but registers an
+        # affiliate click each time.
+        direct_links = {}
+        for r in _csv_rows or []:
+            pid = (r.get("ID Produk") or "").strip()
+            link = (r.get(LINK_COLUMN_GUESS) or "").strip()
+            if pid and link:
+                direct_links.setdefault(pid, link)
+
+        todo: list[dict] = []
+        not_found: list[str] = []
+        via_affiliate = 0
+        for pid in product_ids:
+            product = existing.get(pid)
+            link = direct_links.get(pid) or ((product or {}).get("affiliate_url") or "").strip()
+            if not product or not link:
+                not_found.append(pid)
+                continue
+            if pid not in direct_links:
+                via_affiliate += 1
+            todo.append({"ID Produk": pid, "Nama Produk": product.get("product_name") or "", REFRESH_LINK_COLUMN: link})
+
+        _push_log(
+            f"Diminta: {len(product_ids)} | akan diperbarui: {len(todo)} "
+            f"({len(todo) - via_affiliate} lewat link langsung CSV, {via_affiliate} lewat link afiliasi) | "
+            f"tidak ada di database / tanpa link: {len(not_found)}"
+        )
+        if not_found:
+            _push_log("Dilewati: " + ", ".join(not_found[:20]) + (" ..." if len(not_found) > 20 else ""))
+        if not todo:
+            _push_log("Tidak ada produk yang bisa diperbarui.")
+            _set_status("done", total=0, current=0)
+            return
+
+        def on_result(row: dict, scraped: dict) -> None:
+            site_client.refresh_product(session, base_url, build_refresh_payload(row, scraped))
+
+        _run_loop(todo, REFRESH_LINK_COLUMN, on_result)
+    except site_client.SiteAuthError as e:
+        _push_log(f"Login gagal: {e}")
+        _set_status("error", error=str(e))
+    except Exception as e:  # noqa: BLE001
+        log.exception("Refresh worker gagal")
+        _push_log(f"Error tak terduga: {e}")
+        _set_status("error", error=str(e))
+
+
+@app.post("/api/start-refresh")
+def start_refresh():
+    global _control
+
+    if _driver is None:
+        return jsonify({"ok": False, "error": "Browser belum disiapkan. Klik 'Siapkan Browser' dulu."}), 400
+
+    body = request.get_json(force=True)
+    # One ID per line, or separated by commas/spaces; duplicates dropped,
+    # order kept.
+    product_ids = list(dict.fromkeys(t for t in re.split(r"[\s,;]+", body.get("product_ids") or "") if t))
+    base_url = (body.get("base_url") or "").rstrip("/")
+    username = body.get("username") or ""
+    password = body.get("password") or ""
+
+    if not product_ids:
+        return jsonify({"ok": False, "error": "Isi daftar ID produk yang mau diperbarui."}), 400
+    if not base_url or not username or not password:
+        return jsonify({"ok": False, "error": "Base URL, username, dan password wajib diisi."}), 400
+
+    # Same claim as start_scrape: one worker at a time on the one browser.
+    with _lock:
+        if _state["status"] in ("starting", "running", "paused", "waiting_verification"):
+            return jsonify({"ok": False, "error": "Scraping sudah berjalan -- tunggu selesai atau klik Stop dulu."}), 409
+        _state["status"] = "starting"
+
+    _control = ScrapeControl()
+    thread = threading.Thread(
+        target=_run_refresh_worker, args=(product_ids, base_url, username, password), daemon=True
+    )
+    thread.start()
+
+    return jsonify({"ok": True, "count": len(product_ids)})
 
 
 @app.post("/api/start-scrape")
@@ -269,7 +377,7 @@ def start_scrape():
     # clicks (or a slow double-submit) can't both pass this check and spawn
     # two worker threads sharing the same Selenium session.
     with _lock:
-        if _state["status"] in ("starting", "running", "paused"):
+        if _state["status"] in ("starting", "running", "paused", "waiting_verification"):
             return jsonify({"ok": False, "error": "Scraping sudah berjalan -- tunggu selesai atau klik Stop dulu."}), 409
         _state["status"] = "starting"
 

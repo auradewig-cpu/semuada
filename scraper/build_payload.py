@@ -36,3 +36,26 @@ def build_api_payload(csv_row: dict, scraped: dict) -> dict:
         "rating": scraped.get("rating") or 0,
         "stock_available": True,
     }
+
+
+def build_refresh_payload(csv_row: dict, scraped: dict) -> dict:
+    """Payload for POST /api/products/refresh-scraped -- the refresh mode's
+    counterpart to build_api_payload(). Only re-read values are sent:
+
+    - price: always (scrape_product() raises rather than return without one);
+    - original_price: always, null included -- it is read from this product's
+      own price block, so on a page whose price was found, no struck-through
+      amount means the discount has ended;
+    - rating / sales: only when found. A product with no reviews yet, or a
+      stats row that didn't render, must not wipe a value it already has.
+    """
+    payload = {
+        "product_id": csv_row.get("ID Produk", "").strip(),
+        "price": scraped["price"],
+        "original_price": scraped.get("original_price"),
+    }
+    if scraped.get("rating") is not None:
+        payload["rating"] = scraped["rating"]
+    if scraped.get("sales") is not None:
+        payload["sales"] = scraped["sales"]
+    return payload
