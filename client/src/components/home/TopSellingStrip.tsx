@@ -3,6 +3,7 @@
 import { TrendingUp } from "lucide-react";
 import { useBestSellers, useTrackProductClick } from "@/hooks/useProductQueries";
 import { formatPrice, formatSalesCount } from "@/lib/utils";
+import { StarRating } from "@/components/product/StarRating";
 
 // Homepage "Terlaris Minggu Ini" -- a horizontal, scroll-snapping strip of the
 // best-selling products (sort=terlaris, prefetched server-side).
@@ -52,6 +53,12 @@ export function TopSellingStrip() {
               <div className="p-2">
                 <p className="text-[11px] leading-tight line-clamp-2 h-8">{product.product_name}</p>
                 <p className="text-[13px] font-bold text-emerald mt-1">{formatPrice(product.price)}</p>
+                {/* Own line: these cards are a fixed 130px, and "★★★★★ | 10RB+
+                    terjual" doesn't fit one line at any star size. Kept (empty)
+                    without a rating so the strip's cards stay level. */}
+                <div className="h-3.5 flex items-center">
+                  <StarRating rating={product.rating} sizeClassName="h-[11px] w-[11px]" />
+                </div>
                 {product.sales && (
                   <p className="text-[10px] text-muted-foreground">{formatSalesCount(product.sales)} terjual</p>
                 )}

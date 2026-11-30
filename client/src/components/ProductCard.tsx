@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Share2, Copy, Check, Star, TrendingUp, Award, MessageCircle, Send, Facebook } from 'lucide-react';
+import { Share2, Copy, Check, TrendingUp, Award, MessageCircle, Send, Facebook } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ProductImageCarousel } from '@/components/ProductImageCarousel';
+import { StarRating } from '@/components/product/StarRating';
 import { useToast } from '@/hooks/use-toast';
 import { formatPrice, formatSalesCount, formatShippingOrigin } from '@/lib/utils';
 import type { Product } from '@/types';
@@ -173,10 +174,7 @@ export function ProductCard({ product, onProductClick, priority, variant = 'defa
 
         {rating > 0 && !isCompact && (
           <div className="flex items-center mb-2">
-            {[1, 2, 3, 4, 5].map((star) => (
-              <Star key={star} className={`h-4 w-4 ${star <= rating ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}`} />
-            ))}
-            <span className="ml-2 text-xs text-muted-foreground">{rating.toFixed(1)}</span>
+            <StarRating rating={product.rating} sizeClassName="h-4 w-4" />
           </div>
         )}
 
@@ -199,6 +197,17 @@ export function ProductCard({ product, onProductClick, priority, variant = 'defa
             </p>
           )}
         </div>
+
+        {/* Compact: the rating as five star icons on a line of its own. Not
+            "★★★★★ | 10RB+ terjual" on one line: measured in the real font,
+            that only fits a 360px phone's 130px with 10px stars and 2px to
+            spare. The line is kept (empty) when there is no rating, so prices
+            stay level across a row of cards. */}
+        {isCompact && (
+          <div className="h-4 flex items-center">
+            <StarRating rating={product.rating} sizeClassName="h-3 w-3" />
+          </div>
+        )}
 
         {/* Compact: terjual, then the shipping origin on its own two lines.
             They used to share one truncated line, and since the location sat
