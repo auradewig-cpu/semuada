@@ -52,6 +52,18 @@ export const productAnalytics = pgTable("product_analytics", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
 });
 
+// History of the Analytics tab's "Reset Total Klik". The latest reset_at is
+// where click counting starts; product_analytics itself is never deleted, so
+// undoing a reset (deleting its row) brings the older numbers straight back.
+// Created by scripts/migrate-click-resets.sql.
+export const clickResets = pgTable("click_resets", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  resetAt: timestamp("reset_at", { withTimezone: true }).notNull().defaultNow(),
+  clicksBefore: integer("clicks_before").notNull(),
+}, (table) => [
+  index("click_resets_reset_at_idx").on(table.resetAt.desc()),
+]);
+
 export const settings = pgTable("settings", {
   id: uuid("id").defaultRandom().primaryKey(),
   showCategoryFilter: boolean("show_category_filter").default(true),
