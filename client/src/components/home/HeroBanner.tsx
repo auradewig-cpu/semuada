@@ -6,6 +6,7 @@ import useEmblaCarousel from "embla-carousel-react";
 import { ChevronLeft, ChevronRight, TrendingUp, Award, ArrowRight } from "lucide-react";
 import { useFeaturedProducts } from "@/hooks/useProductQueries";
 import { formatPrice, calculateDiscount, formatSalesCount } from "@/lib/utils";
+import { StarRating } from "@/components/product/StarRating";
 import type { Product } from "@/types";
 
 interface HeroBannerProps {
@@ -149,11 +150,11 @@ export function HeroBanner({ onProductClick }: HeroBannerProps) {
                     </div>
 
                     {(rating > 0 || product.sales) && (
-                      <p className="text-xs md:text-sm text-white/80 mt-1">
-                        {rating > 0 && `Bintang ${rating.toFixed(1)}`}
-                        {rating > 0 && product.sales ? " · " : ""}
-                        {product.sales ? `${formatSalesCount(product.sales)} terjual` : ""}
-                      </p>
+                      <div className="flex items-center gap-1.5 text-xs md:text-sm text-white/80 mt-1">
+                        <StarRating rating={rating} sizeClassName="h-3 w-3 md:h-4 md:w-4" emptyClassName="text-white/50" />
+                        {rating > 0 && product.sales ? <span aria-hidden="true">|</span> : null}
+                        {product.sales ? <span>{formatSalesCount(product.sales)} terjual</span> : null}
+                      </div>
                     )}
 
                     <button
