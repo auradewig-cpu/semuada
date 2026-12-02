@@ -133,7 +133,7 @@ export function ContentGeneratorTab() {
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center">
             <Sparkles className="h-4 w-4 mr-2" />
-            Content Generator
+            Upload Studio
           </CardTitle>
           <CardDescription>
             Pilih produk, taruh videonya, isi caption + 5 hashtag (ketik sendiri atau Generate AI), lalu kirim. Video masuk Video Library sesuai kategori produknya. Link beli otomatis ditaruh di baris paling atas.

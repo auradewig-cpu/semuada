@@ -94,7 +94,7 @@ export function AiProviderSettings() {
       <CardHeader>
         <CardTitle className="flex items-center">
           <Sparkles className="h-4 w-4 mr-2" />
-          Content Generator — AI Provider
+          Upload Studio — AI Provider
         </CardTitle>
         <CardDescription>
           API key disimpan aman di server, tidak pernah dikirim ke browser setelah disimpan.
