@@ -1,10 +1,9 @@
-import type { ContentGoal, GenerationResult } from "./types";
 import { SPEC_UNIT_PATTERN, normalizeSpokenNumbers } from "./productFacts";
 
 // Ported from ViralFrame Studio's policyCheck.ts -- a regex-based compliance
-// linter mirroring the POLICY COMPLIANCE instructions in the master prompt.
-// Runs AFTER generation as a safety net independent of what the AI actually
-// followed, since prompt instructions alone aren't reliably obeyed.
+// linter for generated captions. Runs AFTER generation as a safety net
+// independent of what the AI actually followed, since prompt instructions
+// alone aren't reliably obeyed.
 
 export interface PolicyViolation {
   sceneNumber: number | null;
@@ -19,14 +18,6 @@ interface PolicyRule {
   category: string;
   suggestion: string;
 }
-
-const GROWTH_MODE_RULES: PolicyRule[] = [
-  {
-    pattern: /\b(beli(?:lah)?|checkout|check ?out|keranjang|link (?:di )?bio|promo|diskon|harga (?:spesial|khusus)|order sekarang|gratis ongkir|cod|flash sale)\b/gi,
-    category: "Bahasa komersial (Mode Growth)",
-    suggestion: "Mode Growth melarang bahasa jualan -- ganti dengan ajakan follow/save/share atau hapus.",
-  },
-];
 
 const POLICY_RULES: PolicyRule[] = [
   {
@@ -56,10 +47,10 @@ const POLICY_RULES: PolicyRule[] = [
   },
 ];
 
-function scanText(text: string | null | undefined, extraRules: PolicyRule[] = []): { match: string; category: string; suggestion: string }[] {
+function scanText(text: string | null | undefined): { match: string; category: string; suggestion: string }[] {
   if (!text) return [];
   const found: { match: string; category: string; suggestion: string }[] = [];
-  for (const rule of [...POLICY_RULES, ...extraRules]) {
+  for (const rule of POLICY_RULES) {
     rule.pattern.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = rule.pattern.exec(text)) !== null) {
@@ -178,37 +169,18 @@ export function scanClaimFirewall(narration: string | null | undefined, knownNum
   return violations;
 }
 
-export function checkPolicyCompliance(
-  result: GenerationResult,
-  contentGoal: ContentGoal = "conversion",
-  knownNumbers: string[] = []
-): PolicyViolation[] {
+// Everything the upload desk posts is the caption, so the caption gets both
+// passes: the banned-phrase rules, and the Claim Firewall that used to guard
+// only the spoken narration -- an invented "terjual 10rb" or "diskon 70%" in a
+// caption is the same lie to the buyer.
+export function checkCaptionPolicy(caption: string, knownNumbers: string[] = []): PolicyViolation[] {
   const violations: PolicyViolation[] = [];
-  const extraRules = contentGoal === "growth" ? GROWTH_MODE_RULES : [];
-
-  for (const scene of result.scenes) {
-    const fields: [string, string | null | undefined][] = [
-      ["script_narration", scene.script_narration],
-      ["ai_ready_prompt", scene.ai_ready_prompt],
-      // Burned into the video regardless of narration -- most short-form
-      // viewers watch muted, so a banned claim here ships just as visibly.
-      ["text_overlay", scene.text_overlay],
-    ];
-    for (const [field, text] of fields) {
-      for (const hit of scanText(text, extraRules)) {
-        violations.push({ sceneNumber: scene.scene_number, field, ...hit });
-      }
-    }
-    // Claim Firewall on the narration (the field a viewer actually hears).
-    for (const violation of scanClaimFirewall(scene.script_narration, knownNumbers)) {
-      violations.push({ ...violation, sceneNumber: scene.scene_number });
-    }
-  }
-
-  for (const hit of scanText(result.caption, extraRules)) {
+  for (const hit of scanText(caption)) {
     violations.push({ sceneNumber: null, field: "caption", ...hit });
   }
-
+  for (const violation of scanClaimFirewall(caption, knownNumbers)) {
+    violations.push({ ...violation, field: "caption" });
+  }
   return violations;
 }
 

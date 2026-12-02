@@ -203,6 +203,20 @@ export const videoContents = pgTable("video_contents", {
   // a routing hint, not history, so deleting an account must return its videos
   // to the shared pool rather than strand them.
   schedulerAccountId: uuid("scheduler_account_id").references(() => schedulerAccounts.id, { onDelete: "set null" }),
+  // The rotated buy line that tops the post, e.g. "Checkout Murah : https://...".
+  // Kept apart from `caption` because platforms get different heads: Threads
+  // and Facebook carry this line (links are clickable there), TikTok/IG/YouTube
+  // get "Link di bio" instead -- see composePostText() in lib/postText.ts.
+  // Null on every video uploaded before this existed, which keeps their post
+  // text byte-identical to what it always was.
+  linkLine: text("link_line"),
+  // "AGL-010": which angle of a bulk upload this is, taken from the file name.
+  // Stored even when the code is not shown in the caption, so the dashboard can
+  // name the angle that performed.
+  angleCode: text("angle_code"),
+  // Groups one bulk upload, so two "AGL-010"s of the same product uploaded in
+  // different batches never read as the same video.
+  uploadBatchId: uuid("upload_batch_id"),
   // Lifecycle: "uploaded" (available in the scheduler's video pool) ->
   // "scheduled" (claimed by one scheduled_posts row, prevents double-claim
   // across accounts sharing a category) -> "posted" (successfully posted,

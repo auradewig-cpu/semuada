@@ -1,6 +1,7 @@
 import type { SchedulerAccount, VideoContent } from "@shared/schema";
 import { ACCOUNT_ID_FIELD } from "../platforms";
 import type { SchedulerPlatform, ProviderResults, MetricsSnapshot, MetricsByPostId, ProviderPostsById } from "../types";
+import { composePostText } from "@root/lib/postText";
 
 // Zernio, unlike Buffer, does NOT accept an arbitrary external URL in a post
 // request -- confirmed via https://docs.zernio.com/guides/media-uploads:
@@ -38,9 +39,6 @@ const ZERNIO_PLATFORM_KEY: Record<"threads" | "facebook_page", string> = {
   facebook_page: "facebook",
 };
 
-function captionText(video: VideoContent): string {
-  return [video.caption, ...(video.hashtags ?? []).map((h) => `#${h}`)].filter(Boolean).join("\n\n");
-}
 
 // Zernio isn't consistent about which key carries a post's id (`_id` in the
 // analytics payload, possibly `id`/`postId` elsewhere), so try each rather
@@ -172,7 +170,7 @@ export async function postToZernio(account: SchedulerAccount, video: VideoConten
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${account.zernioApiKey}` },
           body: JSON.stringify({
-            content: captionText(video),
+            content: composePostText(video, t.platform),
             mediaItems: [{ url: publicUrl, type: "video" }],
             platforms: [{ platform: ZERNIO_PLATFORM_KEY[t.platform], accountId: t.accountId }],
             ...zernioSchedule(scheduledAt),

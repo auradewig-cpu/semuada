@@ -12,7 +12,14 @@ import { videoContents, type VideoContent } from "@shared/schema";
 // This is what stops two scheduler accounts sharing a category from ever being
 // handed the same video, and stops two concurrent cron invocations from
 // double-claiming.
-function claimOldest(where: ReturnType<typeof and>, count: number) {
+//
+// The ORDER BY above only picks WHICH rows; UPDATE ... RETURNING hands them
+// back in whatever order Postgres touched them. Measured against the real
+// database (scripts/verify-bulk-order.ts): the oldest five came back as
+// 5,2,4,1,3. buildSchedule pairs the result with the day's slots by index, so
+// without the sort below a lane's videos went out in the right days but in
+// shuffled slots within each day -- breaking "upload order is publish order".
+async function claimOldest(where: ReturnType<typeof and>, count: number): Promise<VideoContent[]> {
   const candidates = db
     .select({ id: videoContents.id })
     .from(videoContents)
@@ -21,11 +28,12 @@ function claimOldest(where: ReturnType<typeof and>, count: number) {
     .limit(count)
     .for("update", { skipLocked: true });
 
-  return db
+  const claimed = await db
     .update(videoContents)
     .set({ status: "scheduled" })
     .where(inArray(videoContents.id, candidates))
     .returning();
+  return claimed.sort((a, b) => (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0));
 }
 
 // Claims up to `count` videos for ONE scheduler account, in two stages:

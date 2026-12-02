@@ -57,7 +57,7 @@ type MaintenanceFormValues = z.infer<typeof maintenanceFormSchema>;
 // Small inline logo/favicon upload control: picks a file, uploads it
 // immediately via useUploadSettingsImage, then saves the resulting URL onto
 // the given settings field right away (decoupled from the "Identitas Situs"
-// text-field save button, mirroring CharacterPicker's immediate-upload UX).
+// text-field save button).
 function ImageUploadField({
   label,
   kind,

@@ -23,6 +23,10 @@ export interface SocialMetricRow {
   published_at: string | null;
   video_id: string;
   video_caption: string | null;
+  /** "AGL-010" for bulk-uploaded angles, else null. */
+  video_angle_code: string | null;
+  /** When the video was uploaded -- tells apart two batches with the same code. */
+  video_created_at: string | null;
   video_category: string;
   video_subcategory: string | null;
   platform: string;

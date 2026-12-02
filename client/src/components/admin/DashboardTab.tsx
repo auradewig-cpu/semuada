@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { CreativePerformanceCard } from "@/components/admin/CreativePerformanceCard";
 import { PostingHourAnalysis } from "@/components/admin/PostingHourAnalysis";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -416,6 +415,7 @@ export function DashboardTab() {
                     <TableHeader>
                       <TableRow>
                         <TableHead className="min-w-[220px]">Video</TableHead>
+                        <TableHead>Angle</TableHead>
                         <TableHead>Akun</TableHead>
                         <TableHead>Platform</TableHead>
                         <TableHead>Terbit</TableHead>
@@ -432,6 +432,21 @@ export function DashboardTab() {
                             <div className="text-xs text-muted-foreground">
                               {r.video_category}{r.video_subcategory ? ` · ${r.video_subcategory}` : ""}
                             </div>
+                          </TableCell>
+                          <TableCell className="text-sm whitespace-nowrap">
+                            {r.video_angle_code ? (
+                              <>
+                                <div className="font-medium">{r.video_angle_code}</div>
+                                {/* Upload date tells apart two batches that both have an AGL-010. */}
+                                {r.video_created_at && (
+                                  <div className="text-xs text-muted-foreground">
+                                    upload {new Date(r.video_created_at).toLocaleDateString("id-ID", { day: "2-digit", month: "short" })}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
                           </TableCell>
                           <TableCell className="text-sm">{r.account_label}</TableCell>
                           <TableCell className="text-sm whitespace-nowrap">{PLATFORM_LABELS[r.platform] ?? r.platform}</TableCell>
@@ -451,8 +466,6 @@ export function DashboardTab() {
               )}
             </CardContent>
           </Card>
-
-          <CreativePerformanceCard />
         </>
       )}
     </div>

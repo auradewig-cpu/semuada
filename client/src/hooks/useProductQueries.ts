@@ -87,7 +87,7 @@ export function useProducts(filters?: FilterState) {
     },
     // This pulls the ENTIRE catalogue (~1.55 MB of JSON for 1,679 products,
     // 440 kB of which is image_urls) and both callers -- the admin Products
-    // tab and the Content Generator's ProductPicker -- mount it repeatedly.
+    // tab and the Content Generator's ProductFilterBar -- mount it repeatedly.
     // With staleTime/gcTime at 0 every mount, including simply switching tabs
     // and switching back, re-downloaded all of it.
     //

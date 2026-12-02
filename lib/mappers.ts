@@ -103,6 +103,9 @@ export function toApiVideoContent(row: DbVideoContent) {
     content_generation_id: row.contentGenerationId,
     // Which account's lane this video is reserved for; null = shared pool.
     scheduler_account_id: row.schedulerAccountId,
+    link_line: row.linkLine,
+    angle_code: row.angleCode,
+    upload_batch_id: row.uploadBatchId,
     created_at: row.createdAt,
   };
 }
