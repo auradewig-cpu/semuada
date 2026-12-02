@@ -46,7 +46,7 @@ const NAV_ITEMS = [
   { value: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { value: "products", label: "Products", icon: Package },
   { value: "featured", label: "Featured", icon: Star },
-  { value: "content-generator", label: "Content Generator", icon: Sparkles },
+  { value: "content-generator", label: "Upload Studio", icon: Sparkles },
   { value: "video-library", label: "Video Library", icon: Film },
   { value: "scheduler", label: "Scheduler", icon: CalendarClock },
   { value: "analytics", label: "Analytics", icon: BarChart3 },

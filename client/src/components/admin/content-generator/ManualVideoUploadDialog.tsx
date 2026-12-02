@@ -110,7 +110,7 @@ export function ManualVideoUploadDialog({ isOpen, onOpenChange }: ManualVideoUpl
         <DialogHeader>
           <DialogTitle>Upload Video Manual</DialogTitle>
           <DialogDescription>
-            Upload video yang tidak melalui alur Content Generator. Cukup pilih kategori produknya, video akan tersimpan dan terorganisir sesuai kategori tersebut.
+            Upload video yang tidak melalui Upload Studio. Cukup pilih kategori produknya, video akan tersimpan dan terorganisir sesuai kategori tersebut.
           </DialogDescription>
         </DialogHeader>
 
