@@ -21,7 +21,7 @@ export function formatPrice(price: number | string): string {
 // Commission arrives under either name: `commission` from toApiProduct, but
 // `komisi` survives on rows that came through the CSV import path, which uses
 // the Indonesian header. Reading only one of them silently returns 0 for the
-// other half of the catalogue. Shared by ProductPicker and the admin Products
+// other half of the catalogue. Shared by ProductFilterBar and the admin Products
 // tab so the two screens can't drift apart on which field they trust.
 //
 // Note this is an absolute rupiah amount, not a percentage.

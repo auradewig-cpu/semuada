@@ -1,6 +1,7 @@
 import type { SchedulerAccount, VideoContent } from "@shared/schema";
 import { ACCOUNT_ID_FIELD } from "../platforms";
 import type { SchedulerPlatform, ProviderResults, MetricsSnapshot, ProviderPostsById } from "../types";
+import { composePostText, stripAngleCode } from "@root/lib/postText";
 
 // Buffer's GraphQL API. Base URL confirmed against Buffer's own guide:
 // GraphQL requests POST directly to https://api.buffer.com (no /graphql
@@ -41,10 +42,6 @@ const CREATE_POST_MUTATION = `
     }
   }
 `;
-
-function captionText(video: VideoContent): string {
-  return [video.caption, ...(video.hashtags ?? []).map((h) => `#${h}`)].filter(Boolean).join("\n\n");
-}
 
 // Fetches performance numbers for every post this Buffer account sent since
 // `since`, in ONE paginated query rather than one call per post.
@@ -195,8 +192,13 @@ const YOUTUBE_CATEGORY_FALLBACK = "26";
 // bracket, and captions are free text written by the generator -- one of the
 // 406 in the pool already carries a newline. Strip rather than let Buffer
 // bounce the whole post back over a character nobody chose deliberately.
-function youtubeTitle(video: VideoContent): string {
-  const cleaned = (video.caption ?? "")
+//
+// Built from the caption alone: the buy line lives in its own column and never
+// reaches the title, and a leading angle code ("AGL-007") is dropped because a
+// title is the first thing a viewer reads.
+// Exported for scripts/verify-post-text.ts.
+export function youtubeTitle(video: VideoContent): string {
+  const cleaned = stripAngleCode(video.caption ?? "", video.angleCode)
     .replace(/[<>]/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -231,9 +233,10 @@ export async function postToBuffer(account: SchedulerAccount, video: VideoConten
     return results;
   }
 
-  const text = captionText(video);
-
   for (const platform of platforms) {
+    // Per platform: TikTok/IG/YouTube get "Link di bio" where Threads and
+    // Facebook get the link itself (see lib/postText.ts).
+    const text = composePostText(video, platform);
     const channelId = account[ACCOUNT_ID_FIELD[platform]];
     if (!channelId) {
       results[platform] = { ok: false, error: `Account ID ${platform} belum diisi di akun "${account.label}".` };

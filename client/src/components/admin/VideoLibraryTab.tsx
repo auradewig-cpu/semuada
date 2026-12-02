@@ -32,6 +32,7 @@ import { useCategoryContext } from "@/context/CategoryContext";
 import { ManualVideoUploadDialog } from "@/components/admin/content-generator/ManualVideoUploadDialog";
 import { StorageAccountsDialog } from "@/components/admin/content-generator/StorageAccountsDialog";
 import { videoPosterUrl } from "@/lib/videoPoster";
+import { BIO_LINE, THREADS_MAX_CHARS, threadsLength } from "@root/lib/postText";
 
 type VideoSize = 'small' | 'medium' | 'large';
 
@@ -168,6 +169,17 @@ export function VideoLibraryTab() {
     setEditCaption(video.caption ?? '');
     setEditHashtags((video.hashtags ?? []).join(', '));
   };
+
+  // Only videos with a buy line can outgrow Threads' limit through an edit --
+  // the line itself takes ~50 of the 500 characters.
+  const editThreadsLength = editTarget?.link_line
+    ? threadsLength({
+        caption: editCaption,
+        hashtags: editHashtags.split(',').map((h) => h.trim()).filter(Boolean),
+        linkLine: editTarget.link_line,
+      })
+    : 0;
+  const editTooLong = editThreadsLength > THREADS_MAX_CHARS;
 
   const confirmEdit = () => {
     if (!editTarget) return;
@@ -392,6 +404,11 @@ export function VideoLibraryTab() {
                         ? `Wadah: ${accountLabel(video.scheduler_account_id) ?? 'akun terhapus'}`
                         : 'Kolam bersama'}
                     </span>
+                    {video.angle_code && (
+                      <span className="inline-block ml-1 text-[10px] rounded px-1.5 py-0.5 bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                        {video.angle_code}
+                      </span>
+                    )}
                     {video.caption && <p className="text-xs line-clamp-3">{video.caption}</p>}
                     {video.hashtags && video.hashtags.length > 0 && (
                       <p className="text-xs text-primary truncate">
@@ -470,6 +487,13 @@ export function VideoLibraryTab() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {editTarget?.link_line && (
+              <div className="space-y-1.5">
+                <Label>Baris link (otomatis)</Label>
+                <p className="text-xs rounded border bg-muted/50 px-2 py-1.5 break-all">{editTarget.link_line}</p>
+                <p className="text-[11px] text-muted-foreground">Threads & Facebook memakai baris ini; TikTok, Instagram, dan YouTube memakai &quot;{BIO_LINE}&quot;.</p>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label>Caption</Label>
               <Textarea rows={4} value={editCaption} onChange={(e) => setEditCaption(e.target.value)} />
@@ -483,11 +507,16 @@ export function VideoLibraryTab() {
               />
             </div>
           </div>
+          {editTooLong && (
+            <p className="text-xs text-destructive">
+              Terlalu panjang untuk Threads ({editThreadsLength}/{THREADS_MAX_CHARS} karakter bersama baris link). Pendekkan caption.
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>
               Batal
             </Button>
-            <Button type="button" onClick={confirmEdit} disabled={updateVideoContent.isPending}>
+            <Button type="button" onClick={confirmEdit} disabled={updateVideoContent.isPending || editTooLong}>
               {updateVideoContent.isPending ? 'Menyimpan...' : 'Simpan'}
             </Button>
           </DialogFooter>

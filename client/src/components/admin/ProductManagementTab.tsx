@@ -76,7 +76,7 @@ export function ProductManagementTab() {
   const [zipProgress, setZipProgress] = useState<{ done: number; total: number } | null>(null);
   const [searchById, setSearchById] = useState('');
   const [searchByName, setSearchByName] = useState('');
-  // Attribute filters, mirroring ProductPicker's set so the two admin screens
+  // Attribute filters, mirroring ProductFilterBar's set so the two admin screens
   // behave the same way. Commission is an absolute rupiah amount, not a
   // percentage -- see getCommission() in lib/utils.
   const [showFilters, setShowFilters] = useState(false);
@@ -110,7 +110,7 @@ export function ProductManagementTab() {
   // unfiltered list, so pagination still claimed 34 pages after a search that
   // matched three products.
   //
-  // Same shape as ProductPicker's filter (see content-generator/ProductPicker.tsx):
+  // Same shape as ProductFilterBar's filter (see content-generator/ProductFilterBar.tsx):
   // memoised over the full list, no pre-slicing.
   const filteredProducts = useMemo(() => {
     const idQuery = searchById.toLowerCase().trim();
@@ -735,7 +735,7 @@ export function ProductManagementTab() {
               </div>
 
               {/* Komisi is an absolute rupiah amount here, not a percentage --
-                  same as ProductPicker, so both screens read the same way. */}
+                  same as ProductFilterBar, so both screens read the same way. */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <Input type="number" placeholder="Harga min" value={priceMin} onChange={(e) => setPriceMin(e.target.value)} />
                 <Input type="number" placeholder="Harga max" value={priceMax} onChange={(e) => setPriceMax(e.target.value)} />

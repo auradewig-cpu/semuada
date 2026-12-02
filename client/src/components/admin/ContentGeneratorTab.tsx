@@ -1,416 +1,198 @@
-import { useState } from 'react';
-import { Sparkles } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Send, Sparkles } from 'lucide-react';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
+import { useProducts } from "@/hooks/useProductQueries";
+import { useCreateVideoContent, uploadVideoToCloudinary } from "@/hooks/useVideoContent";
+import { describeError, linkTermBag, runPool, UPLOAD_CONCURRENCY } from "@/lib/uploadDesk";
+import { ProductFilterBar, useProductFilters } from "@/components/admin/content-generator/ProductFilterBar";
 import {
-  useGenerateContent,
-  type ChosenDirection,
-  type GenerationResult,
-  type ContentStyleId,
-  type AiToolId,
-  type PlatformTarget,
-  type AspectRatio,
-  type HookArchetype,
-  type ContentGoal,
-  type CtaTypeId,
-  type LanguageTone,
-  type NarrationMode,
-  type NarratorVoice,
-  type CameraPattern,
-  type SceneInput,
-} from "@/hooks/useContentGenerator";
-import { ProductPicker } from "@/components/admin/content-generator/ProductPicker";
-import { ImagePicker } from "@/components/admin/content-generator/ImagePicker";
-import { ScenePlanner } from "@/components/admin/content-generator/ScenePlanner";
-import { CharacterPicker } from "@/components/admin/content-generator/CharacterPicker";
-import { PlatformSelector, getPlatformDefaultRatio } from "@/components/admin/content-generator/PlatformSelector";
-import { AspectRatioSelector } from "@/components/admin/content-generator/AspectRatioSelector";
-import { AiToolSelector } from "@/components/admin/content-generator/AiToolSelector";
-import { StyleSelector } from "@/components/admin/content-generator/StyleSelector";
-import { ContentGoalSelector } from "@/components/admin/content-generator/ContentGoalSelector";
-import { CtaTypeSelector } from "@/components/admin/content-generator/CtaTypeSelector";
-import { HookArchetypeSelector } from "@/components/admin/content-generator/HookArchetypeSelector";
-import { LanguageToneSelector } from "@/components/admin/content-generator/LanguageToneSelector";
-import { NarrationModeSelector } from "@/components/admin/content-generator/NarrationModeSelector";
-import { CameraPatternSelector } from "@/components/admin/content-generator/CameraPatternSelector";
-import { SceneOutputPanel } from "@/components/admin/content-generator/SceneOutputPanel";
+  ProductUploadCard,
+  checkDraft,
+  emptyDraft,
+  isBusy,
+  mergeDraft,
+  type CardDraft,
+} from "@/components/admin/content-generator/ProductUploadCard";
+import { BulkUploadDialog } from "@/components/admin/content-generator/BulkUploadDialog";
 import type { Product } from "@/types";
 
+const PAGE_SIZE = 24;
+
+// The upload desk: filter products, drop a video and a caption on as many
+// cards as you like, send them all to the Video Library -- each into the
+// shared pool of its own category. Bulk angles of one product go through the
+// card's "Upload Massal" instead.
 export function ContentGeneratorTab() {
-  const [product, setProduct] = useState<Product | null>(null);
-  const [scenes, setScenes] = useState<SceneInput[]>([]);
-  const [characterId, setCharacterId] = useState<string | null>(null);
-  const [platform, setPlatform] = useState<PlatformTarget>('shopee_video');
-  const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
-  const [aiTool, setAiTool] = useState<AiToolId>('veo3');
-  // "auto" is the default: the Creative Director (Stage A) / rotation picks
-  // the concrete value server-side, fixing creative-mode collapse while still
-  // letting the admin override any single field explicitly.
-  const [style, setStyle] = useState<ContentStyleId>('auto');
-  const [contentGoal, setContentGoal] = useState<ContentGoal>('conversion');
-  const [ctaType, setCtaType] = useState<CtaTypeId>('auto');
-  const [hookArchetype, setHookArchetype] = useState<HookArchetype>('auto');
-  const [languageTone, setLanguageTone] = useState<LanguageTone>('auto');
-  const [includePrice, setIncludePrice] = useState(true);
-  const [narrationMode, setNarrationMode] = useState<NarrationMode>('lipsync');
-  const [narratorVoice, setNarratorVoice] = useState<NarratorVoice>('wanita');
-  const [cameraPattern, setCameraPattern] = useState<CameraPattern>('single_angle');
-  const [result, setResult] = useState<GenerationResult | null>(null);
-  const [warnings, setWarnings] = useState<string[]>([]);
-  // Snapshot of the scene plan at generate time -- Regenerate/Hook Variants
-  // must reuse the per-scene overrides that actually produced the result,
-  // even if the user has since edited the scene list above.
-  const [generatedScenePlan, setGeneratedScenePlan] = useState<SceneInput[]>([]);
-  // Bumped on every successful generate and used as SceneOutputPanel's key, so
-  // the panel remounts instead of carrying its internal state (hook variants in
-  // particular) across into an unrelated result.
-  const [generationId, setGenerationId] = useState(0);
-  // The DB id of the latest generation -- threaded down to VideoUploadPanel so
-  // the uploaded video can be FK'd back to the generation that produced it.
-  // Named distinctly from `generationId` above (that's a remount counter).
-  const [contentGenerationId, setContentGenerationId] = useState<string | null>(null);
-  // The concrete direction Stage A / the rotation chose for the last generate,
-  // plus the one-line reasoning -- surfaced so the Creative Director is a
-  // visible partner, not a black box.
-  const [chosenDirection, setChosenDirection] = useState<ChosenDirection | null>(null);
-
-  const generateContent = useGenerateContent();
   const { toast } = useToast();
+  const { data: products, isLoading } = useProducts();
+  const filters = useProductFilters(products);
+  const createVideoContent = useCreateVideoContent();
 
-  const handleSelectProduct = (p: Product) => {
-    setProduct(p);
-    setScenes([]);
-    setResult(null);
-    setChosenDirection(null);
-  };
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [drafts, setDrafts] = useState<Record<string, CardDraft>>({});
+  const [bulkProduct, setBulkProduct] = useState<Product | null>(null);
+  const [sendingAll, setSendingAll] = useState(false);
 
-  const MAX_SCENES = 10;
+  // Sends read the draft as it is at that moment, not as it was when the
+  // callback was created.
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
 
-  const handleAddScene = (url: string) => {
-    if (scenes.length >= MAX_SCENES) {
-      toast({
-        variant: "destructive",
-        title: "Batas scene tercapai",
-        description: `Maksimal ${MAX_SCENES} scene per generate -- lebih dari itu berisiko gagal karena output AI terpotong.`,
+  useEffect(() => setVisibleCount(PAGE_SIZE), [filters.key]);
+
+  const productsById = useMemo(() => new Map((products ?? []).map((p) => [p.id, p])), [products]);
+
+  const patchDraft = (productId: string, patch: Partial<CardDraft>, fallbackTerm: string) =>
+    setDrafts((prev) => ({ ...prev, [productId]: mergeDraft(prev[productId] ?? emptyDraft(fallbackTerm), patch) }));
+
+  // Ready drafts across ALL products, not just the filtered ones -- a card
+  // filtered out of view still holds its video and is still sent.
+  const readyIds = Object.entries(drafts)
+    .filter(([id, d]) => {
+      const p = productsById.get(id);
+      return p && !isBusy(d) && d.status !== 'sent' && checkDraft(p, d).problems.length === 0;
+    })
+    .map(([id]) => id);
+  const busyCount = Object.values(drafts).filter(isBusy).length;
+  const unsent = Object.values(drafts).some((d) => isBusy(d) || (d.file && d.status !== 'sent'));
+
+  // A dropped video lives only in this tab's memory; leaving loses it.
+  useEffect(() => {
+    if (!unsent) return;
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', guard);
+    return () => window.removeEventListener('beforeunload', guard);
+  }, [unsent]);
+
+  const sendOne = async (productId: string): Promise<boolean> => {
+    const product = productsById.get(productId);
+    const draft = draftsRef.current[productId];
+    if (!product || !draft || isBusy(draft)) return false;
+    const check = checkDraft(product, draft);
+    if (check.problems.length > 0 || !draft.file) return false;
+
+    patchDraft(productId, { status: 'uploading', progress: 0 }, draft.term);
+    try {
+      const uploaded = await uploadVideoToCloudinary(draft.file, product.category, (progress) =>
+        patchDraft(productId, { status: 'uploading', progress }, draft.term)
+      );
+      patchDraft(productId, { status: 'saving' }, draft.term);
+      await createVideoContent.mutateAsync({
+        product_id: product.id,
+        category: product.category,
+        subcategory: product.subcategory,
+        caption: check.caption,
+        hashtags: check.hashtags,
+        video_url: uploaded.secure_url,
+        cloudinary_public_id: uploaded.public_id,
+        storage_account_id: uploaded.storage_account_id,
+        // Single uploads go to the category's shared pool.
+        scheduler_account_id: null,
+        link_line: check.linkLine,
       });
-      return;
+      // Fresh card for the next video of this product, with the next term.
+      setDrafts((prev) => ({ ...prev, [productId]: { ...emptyDraft(linkTermBag.next()), status: 'sent' } }));
+      return true;
+    } catch (error) {
+      patchDraft(productId, { status: 'error', error: describeError(error) }, draft.term);
+      return false;
     }
-    setScenes((prev) => [...prev, { imageUrl: url, duration: 10, narrationMode: null, cameraPattern: null }]);
   };
 
-  const usageCounts = scenes.reduce<Record<string, number>>((acc, s) => {
-    acc[s.imageUrl] = (acc[s.imageUrl] ?? 0) + 1;
-    return acc;
-  }, {});
-
-  // Suggest the platform's expected orientation when it changes -- user can
-  // still override manually afterward via AspectRatioSelector.
-  const handlePlatformChange = (next: PlatformTarget) => {
-    setPlatform(next);
-    setAspectRatio(getPlatformDefaultRatio(next));
+  const handleSendOne = async (productId: string) => {
+    const ok = await sendOne(productId);
+    if (ok) toast({ title: 'Berhasil', description: 'Video tersimpan ke Video Library.' });
   };
 
-  const handleGenerate = () => {
-    if (!product || scenes.length === 0) return;
-    generateContent.mutate(
-      {
-        productId: product.id,
-        scenes,
-        characterId,
-        style,
-        aiTool,
-        platform,
-        aspectRatio,
-        hookArchetype,
-        contentGoal,
-        ctaType,
-        languageTone,
-        includePrice,
-        narrationMode,
-        cameraPattern,
-        narratorVoice,
-      },
-      {
-        onSuccess: (data) => {
-          setResult(data.result);
-          setWarnings(data.warnings);
-          setGeneratedScenePlan(scenes);
-          setGenerationId((n) => n + 1);
-          setContentGenerationId(data.generation_id);
-          setChosenDirection(data.chosen);
-          // Lock the concrete chosen values in so Regenerate/Hook Variants
-          // reuse the SAME direction that produced this result (an "auto"
-          // re-resolved on regenerate would silently change the creative).
-          if (data.chosen) {
-            setStyle(data.chosen.style);
-            setHookArchetype(data.chosen.hook_archetype);
-            setCtaType(data.chosen.cta_type);
-            setLanguageTone(data.chosen.language_tone);
-          }
-          toast({ title: "Berhasil", description: "Konten berhasil digenerate." });
-        },
-        onError: (error) => {
-          toast({ variant: "destructive", title: "Gagal generate", description: error.message });
-        },
-      }
-    );
+  const handleSendAll = async () => {
+    const ids = [...readyIds];
+    setSendingAll(true);
+    let succeeded = 0;
+    await runPool(ids, UPLOAD_CONCURRENCY, async (id) => {
+      if (await sendOne(id)) succeeded++;
+    });
+    setSendingAll(false);
+    const failed = ids.length - succeeded;
+    toast({
+      variant: failed > 0 ? 'destructive' : undefined,
+      title: failed > 0 ? `${failed} video gagal dikirim` : 'Semua terkirim',
+      description: `${succeeded} dari ${ids.length} video tersimpan ke Video Library.${failed > 0 ? ' Lihat pesan di kartunya.' : ''}`,
+    });
   };
+
+  const visible = filters.filtered.slice(0, visibleCount);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <Card>
-        <CardHeader>
+        <CardHeader className="pb-3">
           <CardTitle className="flex items-center">
             <Sparkles className="h-4 w-4 mr-2" />
-            1. Pilih Produk
+            Content Generator
           </CardTitle>
+          <CardDescription>
+            Pilih produk, taruh videonya, isi caption + 5 hashtag (ketik sendiri atau Generate AI), lalu kirim. Video masuk Video Library sesuai kategori produknya. Link beli otomatis ditaruh di baris paling atas.
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          <ProductPicker selectedProduct={product} onSelect={handleSelectProduct} />
+          <ProductFilterBar filters={filters} />
         </CardContent>
       </Card>
 
-      {product && (
-        <Card>
-          <CardHeader>
-            <CardTitle>2. Mode Narasi (default)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <NarrationModeSelector value={narrationMode} onChange={setNarrationMode} />
-            <p className="text-xs text-muted-foreground mt-3">
-              Ini nilai default untuk semua scene. Tiap scene bisa override sendiri di Card 4 (mis. scene 1 voiceover, scene 2 lipsync).
-            </p>
-
-            <div className="mt-4 pt-4 border-t">
-              <label className="text-sm font-medium block mb-2">Suara Narator</label>
-              <select
-                className="text-sm border rounded px-3 py-2 bg-background w-full sm:w-64"
-                value={narratorVoice}
-                onChange={(e) => setNarratorVoice(e.target.value as NarratorVoice)}
-              >
-                <option value="wanita">Wanita</option>
-                <option value="pria">Pria</option>
-              </select>
-              <p className="text-xs text-muted-foreground mt-2">
-                Berlaku untuk seluruh video (satu narator per video). Paling berpengaruh di Google Flow/Veo 3 yang membuat suaranya sendiri &mdash; tanpa ini, tiap generate bisa dapat suara yang berbeda-beda.
-              </p>
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Memuat produk...</p>
+      ) : filters.filtered.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Tidak ada produk ditemukan.</p>
+      ) : (
+        <>
+          <p className="text-xs text-muted-foreground">
+            Menampilkan {visible.length} dari {filters.filtered.length} produk
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {visible.map((product) => (
+              <ProductUploadCard
+                key={product.id}
+                product={product}
+                draft={drafts[product.id]}
+                onChange={(patch, fallbackTerm) => patchDraft(product.id, patch, fallbackTerm)}
+                onSend={() => void handleSendOne(product.id)}
+                onBulk={() => setBulkProduct(product)}
+              />
+            ))}
+          </div>
+          {visible.length < filters.filtered.length && (
+            <div className="flex justify-center">
+              <Button type="button" variant="outline" onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}>
+                Muat lagi
+              </Button>
             </div>
-          </CardContent>
-        </Card>
+          )}
+        </>
       )}
 
-      {product && (
-        <Card>
-          <CardHeader>
-            <CardTitle>3. Pola Kamera (default)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <CameraPatternSelector value={cameraPattern} onChange={setCameraPattern} />
-            <p className="text-xs text-muted-foreground mt-3">
-              Teknik selang-seling shot (single angle vs A-roll/B-roll) -- beda dari "Gaya Video" di Card 9 yang mengatur nuansa keseluruhan. Ini juga nilai default, bisa di-override per scene di Card 4.
-            </p>
-          </CardContent>
-        </Card>
+      {(readyIds.length > 0 || busyCount > 0) && (
+        <div className="sticky bottom-0 z-10 -mx-1 border-t bg-background/95 backdrop-blur px-3 py-2 flex items-center justify-between gap-2 rounded-t">
+          <p className="text-sm">
+            <span className="font-medium">{readyIds.length} siap dikirim</span>
+            {busyCount > 0 && <span className="text-muted-foreground"> · {busyCount} sedang diupload</span>}
+          </p>
+          <Button type="button" onClick={() => void handleSendAll()} disabled={sendingAll || readyIds.length === 0}>
+            <Send className="h-4 w-4 mr-1" /> Kirim Semua
+          </Button>
+        </div>
       )}
 
-      {product && (
-        <Card>
-          <CardHeader>
-            <CardTitle>4. Scene: Foto Produk &amp; Durasi</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <ImagePicker product={product} usageCounts={usageCounts} onAddScene={handleAddScene} />
-            <div className="pt-2 border-t">
-              <ScenePlanner scenes={scenes} onChange={setScenes} aiTool={aiTool} />
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {scenes.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>5. Karakter</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <CharacterPicker characterId={characterId} onSelect={setCharacterId} />
-          </CardContent>
-        </Card>
-      )}
-
-      {scenes.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>6. Platform &amp; Rasio</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <PlatformSelector value={platform} onChange={handlePlatformChange} />
-            <AspectRatioSelector value={aspectRatio} onChange={setAspectRatio} />
-          </CardContent>
-        </Card>
-      )}
-
-      {scenes.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>7. AI Video Tool Tujuan</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <AiToolSelector value={aiTool} onChange={setAiTool} hasCharacter={characterId !== null} />
-          </CardContent>
-        </Card>
-      )}
-
-      {scenes.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>8. Pola Hook Scene 1</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <HookArchetypeSelector value={hookArchetype} onChange={setHookArchetype} />
-            <p className="text-xs text-muted-foreground mt-2">
-              "auto" = dipilih Creative Director agar tidak monoton.
-            </p>
-          </CardContent>
-        </Card>
-      )}
-
-      {scenes.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>9. Gaya Video</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <StyleSelector value={style} onChange={setStyle} />
-            <p className="text-xs text-muted-foreground mt-3">
-              Nuansa/tempo keseluruhan video (mis. santai vs persuasif) -- beda dari "Pola Kamera" di Card 3 yang mengatur teknik shot.
-            </p>
-          </CardContent>
-        </Card>
-      )}
-
-      {scenes.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>10. Gaya Bahasa</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <LanguageToneSelector value={languageTone} onChange={setLanguageTone} />
-            <p className="text-xs text-muted-foreground mt-3">
-              Seberapa gaul/formal narasinya -- independen dari "Gaya Video" di atas (yang mengatur struktur cerita, bukan nada bicara). Mempengaruhi panjang kalimat & kecepatan bicara juga.
-            </p>
-          </CardContent>
-        </Card>
-      )}
-
-      {scenes.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>11. Tujuan Konten</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ContentGoalSelector value={contentGoal} onChange={setContentGoal} />
-          </CardContent>
-        </Card>
-      )}
-
-      {scenes.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>12. Opsi Harga</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center gap-2">
-              <Switch id="include-price" checked={includePrice} onCheckedChange={setIncludePrice} />
-              <Label htmlFor="include-price" className="text-sm cursor-pointer">
-                Sertakan harga di narasi
-              </Label>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {scenes.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>13. CTA</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <CtaTypeSelector value={ctaType} onChange={setCtaType} contentGoal={contentGoal} platform={platform} />
-          </CardContent>
-        </Card>
-      )}
-
-      {scenes.length > 0 && (
-        <Button onClick={handleGenerate} disabled={generateContent.isPending} size="lg">
-          {generateContent.isPending ? 'Generating...' : `Generate ${scenes.length} Scene`}
-        </Button>
-      )}
-
-      {chosenDirection && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center">
-              <Sparkles className="h-4 w-4 mr-2" />
-              Konsep Kreatif yang Dipakai
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2 text-sm">
-            {chosenDirection.reasoning && (
-              <p className="text-muted-foreground italic">&ldquo;{chosenDirection.reasoning}&rdquo;</p>
-            )}
-            <div className="flex flex-wrap gap-2 text-xs">
-              <span className="bg-muted rounded px-2 py-1">Mechanism: <b>{chosenDirection.mechanism}</b></span>
-              <span className="bg-muted rounded px-2 py-1">Gaya: <b>{chosenDirection.style}</b></span>
-              <span className="bg-muted rounded px-2 py-1">Hook: <b>{chosenDirection.hook_archetype}</b></span>
-              <span className="bg-muted rounded px-2 py-1">CTA: <b>{chosenDirection.cta_type}</b></span>
-              <span className="bg-muted rounded px-2 py-1">Tone: <b>{chosenDirection.language_tone}</b></span>
-              {chosenDirection.environment && (
-                <span className="bg-muted rounded px-2 py-1">Lingkungan: <b>{chosenDirection.environment}</b></span>
-              )}
-            </div>
-            {chosenDirection.auto_selected && (
-              <p className="text-xs text-muted-foreground">
-                Nilai-nilai ini dipilih otomatis (Creative Director). Ubah selector di atas untuk generate berikutnya.
-              </p>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      {result && product && (
-        <SceneOutputPanel
-          // Remounts on a new generation so panel-local state (hook variants,
-          // in-flight regenerate index) can't survive into a result it was
-          // never derived from.
-          key={generationId}
-          result={result}
-          onResultChange={setResult}
-          warnings={warnings}
-          onWarningsChange={setWarnings}
-          scenePlan={generatedScenePlan}
-          affiliateUrl={product.affiliate_url}
-          productCategory={product.category}
-          productSubcategory={product.subcategory}
-          contentGenerationId={contentGenerationId}
-          context={{
-            productId: product.id,
-            characterId,
-            style,
-            aiTool,
-            platform,
-            aspectRatio,
-            hookArchetype,
-            contentGoal,
-            ctaType,
-            languageTone,
-            includePrice,
-            narrationMode,
-            cameraPattern,
-            narratorVoice,
+      {bulkProduct && (
+        <BulkUploadDialog
+          product={bulkProduct}
+          open
+          onOpenChange={(open) => {
+            if (!open) setBulkProduct(null);
           }}
         />
       )}

@@ -13,7 +13,7 @@ export interface ItemOption {
 // Returns distinct items as {value, count} ordered by count desc, scoped to the
 // category/subcategory when given. Aggregated in SQL (previously it pulled
 // every matching row and dedup'd in JS). FilterSidebar (now removed) was the
-// only "live" consumer; the admin ProductPicker derives its Select options from
+// only "live" consumer; the admin ProductFilterBar derives its Select options from
 // the same hook and was updated to read `.value`.
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;

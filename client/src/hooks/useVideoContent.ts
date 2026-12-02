@@ -24,6 +24,12 @@ export interface VideoContent {
   // per-category pool any account may draw from. A reserved video is claimable
   // ONLY by its own account -- see lib/scheduler/videoPool.ts.
   scheduler_account_id: string | null;
+  // "Checkout Murah : https://..." -- the rotated buy line that tops the post
+  // on Threads/Facebook. Null for videos uploaded before the upload desk.
+  link_line: string | null;
+  // "AGL-010" for bulk uploads, null otherwise.
+  angle_code: string | null;
+  upload_batch_id: string | null;
   created_at: string;
 }
 
@@ -160,6 +166,13 @@ export function useCreateVideoContent() {
       // Reserve this upload for one account's lane; omit or null for the
       // shared per-category pool (the default).
       scheduler_account_id?: string | null;
+      // Upload desk fields (see app/api/video-content/route.ts).
+      link_line?: string | null;
+      angle_code?: string | null;
+      upload_batch_id?: string | null;
+      // Bulk only: pins publish order to angle order (created_at = batch start + angle_no ms).
+      angle_no?: number;
+      batch_started_at?: string;
     }) => {
       const res = await apiRequest('POST', '/api/video-content', payload);
       return res.json() as Promise<VideoContent>;

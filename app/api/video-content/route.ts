@@ -6,6 +6,7 @@ import { videoContents } from "@shared/schema";
 import { toApiVideoContent } from "@root/lib/mappers";
 import { requireAuth } from "@root/lib/apiAuth";
 import { laneUpdate, validateLaneAssignment } from "@root/lib/scheduler/videoLane";
+import { parseUploadDeskFields } from "@root/lib/uploadDeskFields";
 
 // Admin-only video library -- not customer-facing, so both read and write
 // are gated (unlike /api/products, which has a public GET).
@@ -54,6 +55,9 @@ export async function POST(request: NextRequest) {
     if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
   }
 
+  const desk = parseUploadDeskFields(body);
+  if ("error" in desk) return NextResponse.json({ error: desk.error }, { status: 400 });
+
   const [row] = await db
     .insert(videoContents)
     .values({
@@ -76,6 +80,11 @@ export async function POST(request: NextRequest) {
           : undefined,
       // Which account this video is reserved for; null = shared pool.
       schedulerAccountId: laneId ?? null,
+      linkLine: desk.linkLine,
+      angleCode: desk.angleCode,
+      uploadBatchId: desk.uploadBatchId,
+      // Only set for bulk uploads -- see parseUploadDeskFields.
+      ...(desk.createdAt ? { createdAt: desk.createdAt } : {}),
     })
     .returning();
 
